@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Opens Parachute whenever Skydive opens. macOS lists it under Login Items, where it can be switched off, and removes it with the app. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>com.neuremalabs.parachute.companion</string>
+<key>BundleProgram</key><string>Contents/Resources/parachute-helper</string>
+<key>ProgramArguments</key><array><string>parachute-helper</string><string>watch</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ProcessType</key><string>Background</string>
+<key>LimitLoadToSessionType</key><string>Aqua</string>
+<key>AssociatedBundleIdentifiers</key><array><string>com.neuremalabs.parachute</string></array>
+</dict></plist>

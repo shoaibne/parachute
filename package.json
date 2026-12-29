@@ -1,0 +1,29 @@
+{
+  "name": "parachute",
+  "productName": "Parachute",
+  "version": "1.2.0",
+  "description": "Talk less, do more. A companion for Skydive",
+  "author": "Neurema Labs",
+  "copyright": "© 2026 Neurema Labs. Designed by Shoaib Salim Attar.",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "setup": "node build/prepare.mjs",
+    "start": "electron .",
+    "test": "node --test test/core.test.mjs test/steps.test.mjs && node test/flow.test.mjs",
+    "mac": "npm run setup && ./build/helper.sh && electron-builder --mac",
+    "win": "npm run setup && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "koffi": "^3.6.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.1",
+    "@fontsource/instrument-serif": "^6.0.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}

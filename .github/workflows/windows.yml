@@ -1,0 +1,46 @@
+# Tests Parachute on real Windows: the code, a fresh build, and the installer people download from Releases.
+name: Windows
+on:
+  workflow_dispatch:
+  release: { types: [published] }
+permissions: { contents: read }
+jobs:
+  source:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run setup
+      - run: node --test test/core.test.mjs test/steps.test.mjs
+      - name: Typing, stopping and tidying, with Notepad standing in for Skydive
+        run: node test/win-native.js
+  download:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Get the installer from the newest release
+        shell: pwsh
+        run: |
+          $t = gh release list --limit 1 --json tagName --jq '.[0].tagName'; echo "Testing $t"
+          gh release download $t --pattern "*windows.exe" --dir get
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Install it
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem get\*.exe; Get-FileHash $f | Format-List
+          Start-Process $f -ArgumentList '/S' -Wait
+          Get-Process Parachute -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = "$env:LOCALAPPDATA\Programs\parachute\Parachute.exe"; if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1; exit 1 }
+          "PARACHUTE_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Work through a list in the installed app
+        run: node test/win-app.test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: build/out/shots, if-no-files-found: ignore }

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src blob: mediastream:">
+<title>Parachute</title>
+<link rel="stylesheet" href="glide.css">
+</head>
+<body>
+<section id="setup" hidden><img src="art/room.svg" alt=""><div id="say"><h1></h1><p></p><div></div></div><p id="cue" role="status"></p><button type="button" class="quiet" id="quit">Stop</button></section>
+<svg id="lines" aria-hidden="true"></svg>
+<nav id="fan" aria-label="Open apps"></nav>
+<div id="folds" hidden></div>
+<i id="tip" hidden></i>
+<div id="mark" hidden></div>
+<video id="cam" muted playsinline hidden></video>
+<script type="module" src="glide.js"></script>
+</body>
+</html>
