@@ -14,8 +14,8 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm run setup
-      - run: node --test test/core.test.mjs test/steps.test.mjs
-      - name: Typing, stopping and tidying, with Notepad standing in for Skydive
+      - run: node --test test/gaze.test.mjs test/watch.test.mjs test/steps.test.mjs
+      - name: Typing and stopping, with Notepad standing in for Skydive
         run: node test/win-native.js
   download:
     runs-on: windows-latest
@@ -39,7 +39,7 @@ jobs:
           Get-Process Parachute -ErrorAction SilentlyContinue | Stop-Process -Force
           $exe = "$env:LOCALAPPDATA\Programs\parachute\Parachute.exe"; if (!(Test-Path $exe)) { Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Depth 1; exit 1 }
           "PARACHUTE_EXE=$exe" >> $env:GITHUB_ENV
-      - name: Work through a list in the installed app
+      - name: Set up, corners and closing in the installed app
         run: node test/win-app.test.mjs
       - uses: actions/upload-artifact@v4
         if: always()

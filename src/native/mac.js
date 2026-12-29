@@ -23,7 +23,7 @@ class Mac extends EventEmitter {
       try { this.proc.stdin.write(JSON.stringify({ ...args, cmd, id_ }) + '\n'); } catch { clearTimeout(t); this.waiting.delete(id_); res({}); }
     });
   }
-  async status() { return { canType: !!(await this.call('status')).trusted, needsPermission: true }; }
+  async status() { const s = await this.call('status'); return { canType: !!s.trusted, strip: s.strip || '' }; }
   async askPermission() { return this.call('askTrust'); }
   async apps() {
     const { apps = [] } = await this.call('apps');
@@ -35,17 +35,16 @@ class Mac extends EventEmitter {
   }
   front() { return this.call('front'); }
   activate(a) { return this.call('activate', { pid: a.pid }); }
-  look(t, text = '') { return this.call('look', { bundle: t.mac, text }); }
-  show(t) { return this.call('show', { bundle: t.mac }); }
-  open(t, link = false) { return this.call('open', { bundle: t.mac, link }, 20000); }
+  look(t) { return this.call('look', { bundle: t.mac }); }
+  open(t) { return this.call('open', { bundle: t.mac }, 20000); }
   /** Says where Skydive's panel is, now and whenever that changes (event "skydive"). */
   follow(t) { this.following = t.mac; return this.call('follow', { bundle: t.mac }); }
-  async selection() { return (await this.call('selection', {}, 1200)).text || ''; }
+  /** Notices your own clicks (event "click"), and whether Skydive is moving the pointer. It never holds anything back. */
+  inputs(t, on) { return this.call('inputs', { bundle: t.mac, on }); }
+  /** Hears what you tell Skydive (event "heard"), worked out on this Mac. */
+  hear(on) { return this.call('hear', { on }, 30000); }
   hand(t, text, mid = false) { return this.call('hand', { bundle: t.mac, text, mid }, 45000); }
-  say(t, text) { return this.call('say', { bundle: t.mac, text }, 180000); }
   stop(t) { return this.call('stop', { bundle: t.mac }, 20000); }
-  tidy(rect, screen, skip) { return this.call('tidy', { rect, screen, skip }); }
-  restore() { return this.call('restore'); }
   close() { this.closed = true; try { this.proc.stdin.end(); } catch {} }
 }
 module.exports = { Mac };

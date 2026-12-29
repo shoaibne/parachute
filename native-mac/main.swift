@@ -1,5 +1,6 @@
 // Parachute's Mac helper. Reads one JSON command per line on stdin, answers one JSON line on stdout.
 // It only ever types into the text box inside Skydive's own panel, and says what it saw happen, never what it hoped.
+// It never catches or holds back anything you do: it listens for clicks only to learn where you were looking, and passes nothing on.
 import AppKit
 import ApplicationServices
 import Security
@@ -53,49 +54,18 @@ func typeText(_ s: String, to pid: pid_t) {
 }
 let trusted = { AXIsProcessTrusted() }
 
-// MARK: window tidying
-struct Kept { let win: AXUIElement; let from: CGRect; var to: CGRect }
-var kept: [Kept] = []
 func frame(_ w: AXUIElement) -> CGRect? {
     guard let p = attr(w, kAXPositionAttribute), let s = attr(w, kAXSizeAttribute) else { return nil }
     var o = CGPoint.zero, z = CGSize.zero
     AXValueGetValue(p as! AXValue, .cgPoint, &o); AXValueGetValue(s as! AXValue, .cgSize, &z)
     return CGRect(origin: o, size: z)
 }
-func setFrame(_ w: AXUIElement, _ r: CGRect) {
-    var o = r.origin, z = r.size
-    guard let p = AXValueCreate(.cgPoint, &o), let s = AXValueCreate(.cgSize, &z) else { return }
-    AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, s)
-    AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, p)
-    AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, s)
-}
-func restore() -> Int {
-    var n = 0
-    for k in kept { // leave alone any window the person has moved since
-        if let now = frame(k.win), abs(now.minX - k.to.minX) < 3, abs(now.minY - k.to.minY) < 3, abs(now.width - k.to.width) < 3, abs(now.height - k.to.height) < 3 { setFrame(k.win, k.from); n += 1 }
-    }
-    kept = []; return n
-}
-func tidy(_ r: CGRect, _ screen: CGRect, _ skip: Set<String>) -> Int {
-    _ = restore()
-    for a in NSWorkspace.shared.runningApplications where a.activationPolicy == .regular && !a.isHidden && !a.isTerminated && a.processIdentifier != selfParent && !skip.contains(a.bundleIdentifier ?? "") {
-        guard let w = element(attr(axApp(a.processIdentifier), kAXMainWindowAttribute)) else { continue }
-        AXUIElementSetMessagingTimeout(w, 0.4)
-        guard attr(w, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole, attr(w, kAXMinimizedAttribute) as? Bool != true, attr(w, "AXFullScreen") as? Bool != true,
-              let f = frame(w), screen.contains(CGPoint(x: f.midX, y: f.midY)) else { continue }
-        setFrame(w, r)
-        if let now = frame(w), now != f { kept.append(Kept(win: w, from: f, to: now)) }
-    }
-    return kept.count
-}
-
-
 // MARK: Skydive's panel. Skydive has no public way to send it work or ask how it is doing, so this reads the
 // same labelled controls a screen reader would: the box, "Stop Skydive", "Mute microphone" and the Session menu.
 func spin(_ ms: Int) { RunLoop.current.run(until: Date().addingTimeInterval(Double(ms) / 1000)) }
 func waitFor(_ ms: Int, _ f: () -> Bool) -> Bool { let end = Date().addingTimeInterval(Double(ms) / 1000); repeat { if f() { return true }; spin(60) } while Date() < end; return f() }
 func name(_ e: AXUIElement) -> String { for k in [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute] { if let s = attr(e, k) as? String, !s.isEmpty { return s } }; return "" }
-struct Panel { var box: AXUIElement?; var expand: AXUIElement?; var win: AXUIElement?; var stop: AXUIElement?; var stopWidth = 0.0; var muted = false; var listening = false; var starting = false; var setup = false; var asks = ""; var note = "" }
+struct Panel { var box: AXUIElement?; var expand: AXUIElement?; var win: AXUIElement?; var stop: AXUIElement?; var stopWidth = 0.0; var muted = false; var busy = false; var listening = false; var starting = false; var setup = false; var asks = ""; var note = "" }
 /// Buttons that mean Skydive is waiting for you. Parachute tells you which one, and never presses it.
 let asking = ["continue", "allow", "confirm", "approve", "resume", "try again", "retry", "reconnect", "sign in", "log in", "finish setup", "open settings", "upgrade"]
 let labels: Set<String> = ["skydive", "instructions", "talk or type", "listening", "working", "starting voice", "skydive launcher", "thinking"]
@@ -117,7 +87,7 @@ func panel(_ a: NSRunningApplication) -> Panel {
             }
             if role == "AXStaticText" { // what Skydive writes about itself, quoted as it is
                 let t = (attr(e, kAXValueAttribute) as? String ?? name(e)).trimmingCharacters(in: .whitespacesAndNewlines), l = t.lowercased()
-                if l.hasPrefix("starting voice") { q.starting = true } else if !labels.contains(l), t.count >= 8, t.count <= 110, t.contains(" "), t.count > q.note.count { q.note = t }
+                if l.hasPrefix("starting voice") { q.starting = true } else if l == "working" || l == "thinking" { q.busy = true } else if !labels.contains(l), t.count >= 8, t.count <= 110, t.contains(" "), t.count > q.note.count { q.note = t }
                 continue
             }
             if d < 10 { for c in attr(e, kAXChildrenAttribute) as? [AXUIElement] ?? [] { todo.append((c, d + 1)) } }
@@ -134,6 +104,12 @@ func state(_ p: Panel) -> String {
     return p.stop == nil ? "unknown" : p.stopWidth >= 16 ? "working" : "idle"
 }
 func value(_ e: AXUIElement?) -> String { guard let e = e else { return "" }; return attr(e, kAXValueAttribute) as? String ?? "" }
+/// Words or letters that differ between what was meant and what is there (edit distance).
+func slips<T: Equatable>(_ a: [T], _ b: [T]) -> Int {
+    var row = Array(0...b.count)
+    for i in 0..<a.count { var prev = row[0]; row[0] = i + 1; for j in 0..<b.count { let t = row[j + 1]; row[j + 1] = min(t + 1, row[j] + 1, prev + (a[i] == b[j] ? 0 : 1)); prev = t } }
+    return row[b.count]
+}
 func plain(_ s: String) -> String { String(String.UnicodeScalarView(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })) }
 /// Is this our text? Skydive may fix spelling as it goes, and that is fine. A changed address, link or number is not.
 func agrees(_ got: String, _ want: String) -> Bool {
@@ -183,13 +159,9 @@ func giveCursor(_ a: NSRunningApplication, _ way: Way) -> Bool {
         AXUIElementSetAttributeValue(box, kAXFocusedAttribute as CFString, kCFBooleanTrue); return waitFor(700) { hasCursor(box, id) }
     }
 }
-func stopListening(_ a: NSRunningApplication) -> Bool {
-    if state(panel(a)) != "listening" { return true }
-    if !press(session(a) { $0.contains("voice") && !$0.hasPrefix("start") }) { _ = press(panel(a).stop) }
-    return waitFor(2000) { state(panel(a)) != "listening" }
-}
 /// Puts text in Skydive's box, sends it, and says what it saw. `trail` says which steps ran, never what was typed.
 func hand(_ a: NSRunningApplication, _ text: String, mid: Bool) -> [String: Any] {
+    ours = true; defer { ours = false; boxText = "" }
     let id = a.processIdentifier, before = NSWorkspace.shared.frontmostApplication; var trail: [String] = []
     let no = { (why: String) -> [String: Any] in let p = panel(a); return ["ok": false, "why": p.asks.isEmpty || why == "draft" ? why : "waiting", "asks": p.asks, "note": p.note, "trail": trail.joined(separator: " ")] }
     if panel(a).box == nil { let p = panel(a); trail.append("expand:\(press(p.expand) || press(session(a) { $0.hasPrefix("show") }))"); _ = waitFor(3000) { panel(a).box != nil } } // your mic stays as you had it
@@ -267,14 +239,39 @@ func follow(_ bundle: String) {
     let t = Timer(timeInterval: 0.35, repeats: true) { _ in let now = beside(bundle) as NSDictionary; if now != lastSpot { lastSpot = now; var e = now as! [String: Any]; e["event"] = "skydive"; send(e) } }
     t.tolerance = 0.1; RunLoop.main.add(t, forMode: .common); following = t
 }
-/// The text you have selected in the app in front, read only at the moment you press Parachute's shortcut.
-func selection() -> String {
-    let sys = AXUIElementCreateSystemWide(); AXUIElementSetMessagingTimeout(sys, 0.4)
-    guard let e = element(attr(sys, kAXFocusedUIElementAttribute)) else { return "" }
-    AXUIElementSetMessagingTimeout(e, 0.4); if attr(e, kAXSubroleAttribute) as? String == "AXSecureTextField" { return "" } // never a password
-    if let t = attr(e, kAXSelectedTextAttribute) as? String, !t.isEmpty { return String(t.prefix(20000)) }
-    var v: AnyObject?; guard let r = attr(e, "AXSelectedTextMarkerRange"), AXUIElementCopyParameterizedAttributeValue(e, "AXStringForTextMarkerRange" as CFString, r, &v) == .success else { return "" }
-    return String((v as? String ?? "").prefix(20000)) // web pages in Safari
+// MARK: what you ask Skydive, and whether it is moving
+// The words in Skydive's own box, read only so Parachute can show you the task. They are never stored or logged.
+var boxWatch: AXObserver?, boxSeen: AXUIElement?, boxText = "", askedN = 0, askedText = "", ours = false
+func noteBox(_ v: String) {
+    let t = v.trimmingCharacters(in: .whitespacesAndNewlines); if ours { return }
+    if t.isEmpty { if boxText.count > 2 { askedN += 1; askedText = String(boxText.prefix(2000)) }; boxText = "" } else { boxText = t }
+}
+let boxChanged: AXObserverCallback = { _, e, _, _ in noteBox(value(e)) }
+func mindBox(_ box: AXUIElement?, _ pid: pid_t) {
+    guard let b = box else { return noteBox("") }; if let s = boxSeen, CFEqual(s, b) { return noteBox(value(b)) }
+    if let o = boxWatch { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes) }; boxWatch = nil; boxSeen = b; var o: AXObserver?
+    if AXObserverCreate(pid, boxChanged, &o) == .success, let o = o, AXObserverAddNotification(o, b, kAXValueChangedNotification as CFString, nil) == .success { CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(o), .commonModes); boxWatch = o }
+    noteBox(value(b))
+}
+/// Every pointer event says which program sent it, and 0 means your own hand. So Skydive's moves show that it is working, and your clicks show where you were looking.
+var inputs: Any?, skyMoved = Date.distantPast, senders: [Int64: Bool] = [:]
+func isSkydive(_ pid: Int64, _ bundle: String) -> Bool {
+    if let k = senders[pid] { return k }; if senders.count > 200 { senders = [:] }
+    var path = [CChar](repeating: 0, count: 4096); proc_pidpath(pid_t(pid), &path, UInt32(path.count))
+    let id = NSRunningApplication(processIdentifier: pid_t(pid))?.bundleIdentifier ?? "", k = id == bundle || id.hasPrefix("com.openai.") || String(cString: path).lowercased().contains("skydive"); senders[pid] = k; return k
+}
+func mindInputs(_ on: Bool, _ bundle: String) {
+    if !on { if let m = inputs { NSEvent.removeMonitor(m); inputs = nil }; return }; if inputs != nil { return }
+    inputs = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .leftMouseDragged, .scrollWheel]) { e in
+        let from = e.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) ?? 0
+        if from != 0 { if isSkydive(from, bundle) { skyMoved = Date() }; return }
+        if e.type == .leftMouseDown, let p = e.cgEvent?.location { send(["event": "click", "x": Double(p.x), "y": Double(p.y)]) }
+    }
+}
+/// Which side Stage Manager keeps its strip on, if you use it. Parachute's icons hang on the other side.
+func strip() -> String {
+    guard let w = UserDefaults(suiteName: "com.apple.WindowManager"), w.bool(forKey: "GloballyEnabled"), !w.bool(forKey: "AutoHide") else { return "" }
+    return UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") == "left" ? "right" : "left"
 }
 /// `parachute-helper watch`: the tiny part macOS keeps running so Parachute can open whenever Skydive does. It looks for nothing else.
 func watch(_ bundle: String) -> Never {
@@ -322,9 +319,8 @@ func list() -> [[String: Any]] {
 // MARK: commands
 func run(_ c: [String: Any]) -> [String: Any] {
     let s = { (k: String) in c[k] as? String ?? "" }
-    let rect = { (k: String) -> CGRect in let d = c[k] as? [String: Double] ?? [:]; return CGRect(x: d["x"] ?? 0, y: d["y"] ?? 0, width: d["width"] ?? 0, height: d["height"] ?? 0) }
     switch s("cmd") {
-    case "status": return ["trusted": trusted()]
+    case "status": return ["trusted": trusted(), "strip": strip()]
     case "askTrust": return ["trusted": AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)]
     case "apps": return ["apps": list()]
     case "front":
@@ -336,9 +332,10 @@ func run(_ c: [String: Any]) -> [String: Any] {
     case "look": // what Skydive is doing right now, as its own panel shows it
         guard let a = app(s("bundle")) else { return ["running": false, "shown": false, "state": "closed"] }
         guard trusted() else { return ["running": true, "shown": false, "state": "unknown"] }
-        let p = panel(a), t = s("text"); return ["running": true, "shown": p.box != nil || p.stop != nil, "state": state(p), "has": !t.isEmpty && holds(p.box, t), "blank": isBlank(p.box), "asks": p.asks, "note": p.note]
+        let p = panel(a); mindBox(p.box, a.processIdentifier)
+        return ["running": true, "shown": p.box != nil || p.stop != nil, "state": state(p), "busy": p.busy, "moving": Date().timeIntervalSince(skyMoved) < 2.5, "asks": p.asks, "note": p.note, "askedN": askedN, "asked": askedText]
+    case "inputs": mindInputs(c["on"] as? Bool ?? false, s("bundle")); return ["ok": inputs != nil]
     case "follow": follow(s("bundle")); return beside(s("bundle"))
-    case "selection": return ["text": trusted() ? selection() : ""]
     case "show":
         guard let a = app(s("bundle")) else { return ["ok": false] }
         if trusted() { _ = press(session(a) { $0.hasPrefix("show") }) }; return ["ok": a.activate(options: [])]
@@ -347,11 +344,9 @@ func run(_ c: [String: Any]) -> [String: Any] {
         guard let a = app(s("bundle")) else { return ["ok": false, "why": "closed"] }
         return hand(a, s("text"), mid: c["mid"] as? Bool ?? false)
     case "stop":
-        hush(); guard trusted() else { return ["ok": false, "why": "permission"] }
+        guard trusted() else { return ["ok": false, "why": "permission"] }
         guard let a = app(s("bundle")) else { return ["ok": true] }
         return ["ok": stopWork(a)]
-    case "tidy": guard trusted() else { return ["moved": 0] }; return ["moved": tidy(rect("rect"), rect("screen"), Set(c["skip"] as? [String] ?? []))]
-    case "restore": return ["restored": restore()]
     default: return ["error": "unknown command"]
     }
 }
@@ -367,13 +362,15 @@ Thread.detachNewThread {
         guard let d = line.data(using: .utf8), let c = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
         DispatchQueue.main.async {
             let id = c["id_"] as? Int ?? 0
-            if c["cmd"] as? String == "say" { speak(c, id); return }
+            if c["cmd"] as? String == "hear" { hear(c["on"] as? Bool ?? false) { r in var r = r; r["id_"] = id; send(r) }; return }
             if c["cmd"] as? String == "open" { open(c["bundle"] as? String ?? "", link: c["link"] as? Bool ?? false) { r in var r = r; r["id_"] = id; send(r) }; return }
             var r = run(c); r["id_"] = id; send(r)
         }
     }
-    DispatchQueue.main.async { _ = restore(); giveMicBack(); exit(0) } // Parachute has gone: put the windows back, then go too
+    DispatchQueue.main.async { exit(0) } // Parachute has gone: go too
 }
-giveMicBack() // in case an earlier run ended badly
 NSApplication.shared.setActivationPolicy(.prohibited)
+#if TESTS
+if #available(macOS 26, *), let i = CommandLine.arguments.firstIndex(of: "hearfile") { hearFile(CommandLine.arguments[i + 1]) }
+#endif
 NSApplication.shared.run()

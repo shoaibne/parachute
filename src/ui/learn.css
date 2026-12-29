@@ -1,0 +1,23 @@
+@import url("base.css");
+@import url("folds.css");
+html,body{height:100%;overflow:hidden;background:var(--room)}
+body>*{pointer-events:none}body>#say,body>#foot{pointer-events:auto;z-index:2}/* only the buttons can be clicked: nothing else may lie over them */
+body>img{position:absolute;left:50%;top:50%;width:min(150vh,1200px);height:min(150vh,1200px);transform:translate(-50%,-42%);opacity:.42;-webkit-mask-image:radial-gradient(ellipse 46% 30% at 50% 42%,transparent 58%,#000 100%);mask-image:radial-gradient(ellipse 46% 30% at 50% 42%,transparent 58%,#000 100%)}
+#say{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(470px,80vw);text-align:center}
+#say h1{margin:0;font:italic 400 50px/1.06 var(--serif);letter-spacing:-.022em;text-wrap:balance}
+#say p{margin:14px 0 24px;font-size:17px;line-height:1.5;color:var(--muted);text-wrap:pretty}
+#say div{display:flex;gap:6px;justify-content:center}
+/* the camera, as a porthole: only here, only to help you sit well or hold your hand well */
+#port{position:absolute;left:50%;top:50%;width:264px;height:264px;margin:-168px 0 0 -132px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1.5px var(--accent),0 14px 40px rgba(20,14,40,.18);transition:opacity .35s,box-shadow .3s;background:var(--wash2)}
+#port.gone{opacity:0}#port.good{box-shadow:0 0 0 5px var(--sun),0 14px 40px rgba(20,14,40,.18)}
+#port video{position:absolute;left:50%;top:50%;height:100%;transform:translate(-50%,-50%) scaleX(-1)}#port.wide{width:420px;margin-left:-210px;border-radius:132px}
+#spot{position:absolute;width:16px;height:16px;margin:-8px;border-radius:50%;background:var(--sun);box-shadow:0 0 0 2px #fff}
+#cue{position:absolute;left:10%;right:10%;top:50%;margin:128px 0 0;text-align:center;font:italic 400 28px/1.25 var(--serif);letter-spacing:-.01em;color:var(--ink);text-wrap:balance}#cue.low{margin-top:56px;color:var(--muted);font-size:25px}
+#ring{position:absolute;left:50%;top:50%;width:220px;height:220px;margin:-110px}#ring svg{width:100%;height:100%;overflow:visible;fill:none;stroke-linecap:round}#ring path{stroke:var(--wash2);stroke-width:7;transition:stroke .25s}#ring path.lit{stroke:var(--sun)}
+#mark{position:absolute;width:0;height:0;pointer-events:none;transition:left .8s cubic-bezier(.45,.05,.3,1),top .8s cubic-bezier(.45,.05,.3,1);color:var(--accent)}
+#mark svg{position:absolute;left:-32px;top:-32px;width:64px;height:64px;fill:none;stroke:currentColor;stroke-width:1.1;overflow:visible;transition:transform .9s linear;animation:turn 14s linear infinite}@keyframes turn{to{rotate:360deg}}
+#mark.take svg{transform:scale(.42)}
+#mark::after{content:"";position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:var(--sun)}
+#folds .fold{color:var(--accent)}#folds .under{opacity:0}#folds .art{stroke-width:1.3}
+#tip{position:absolute;width:20px;height:20px;margin:-10px;border-radius:50%;background:var(--sun);opacity:.8;box-shadow:0 0 0 1.5px #fff,0 1px 6px rgba(20,14,40,.35);pointer-events:none}
+#foot{position:absolute;left:0;right:0;bottom:20px;display:flex;justify-content:center;gap:4px}#foot .quiet{background:var(--room)}kbd{font:500 12px var(--sans);border:1px solid var(--edge);border-radius:5px;padding:1px 5px;margin-left:4px}

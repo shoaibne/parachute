@@ -260,4 +260,4 @@ function complete(before, steps, skipped) {
 /** Could this step send, buy or delete something? Those are the ones Skydive is told to check with you about. */
 const risky = (t) => /\b(?:send|sending|email|e-mail|mail|message|text|whatsapp|dm|reply|respond|forward|post|publish|share|tweet|submit|comment|invite|rsvp|buy|order|pay|book|reserve|purchase|check ?out|transfer|donate|subscribe|unsubscribe|cancel|delete|remove|erase|empty|trash|uninstall|sell|call|apply|sign up)\b/i.test(t);
 
-module.exports = { split, risky };
+module.exports = { split, risky, starts };

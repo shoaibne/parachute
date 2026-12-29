@@ -1,5 +1,7 @@
 // The maths behind looking or pointing at a corner. No camera and no page, so it can be tested on its own.
 export const CORNERS = { tl: [0, 0], tr: [1, 0], bl: [0, 1], br: [1, 1] };
+/** The dots to follow during set-up. For the eyes that includes what sits near the corners (the open apps, the task, a notification), so that reading those isn't taken for a corner. */
+export const stops = (what, side) => (what === 'hands' ? [[0.5, 0.5], [0, 0], [1, 0], [1, 1], [0, 1]] : [[0.5, 0.5], [0, 0], [0.8, 0.03], [1, 0], [1, side === 'right' ? 0.42 : 0.5], [1, 1], [0.5, 1], [side === 'right' ? 0.86 : 0.14, 0.8], [0, 1], [0, side === 'right' ? 0.5 : 0.42], [0.5, 0]]);
 const mean = (l) => l.reduce((a, v) => a + v, 0) / l.length, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export function solve(A, B) { // Gaussian elimination, several right-hand sides
   const n = A.length, M = A.map((r, i) => [...r, ...B[i]]), w = M[0].length;
@@ -11,28 +13,41 @@ export function solve(A, B) { // Gaussian elimination, several right-hand sides
   }
   return M.map((r) => r.slice(n));
 }
-/** Learns how one person's looks (or pointing) land on the screen: numbers in, a place out (0–1 across, 0–1 down).
- *  floor: the least each number is taken to vary. Something that barely moved while learning can't swing the answer later.
- *  plus: the last two numbers are where the head is, in screen widths. They move the answer one for one, which is simply geometry, so sitting back or leaning over is allowed for without having to be learned. */
-export function fit(X, Y, { floor = [], plus = false, lambda = 0.02 } = {}) {
-  const cut = plus ? X[0].length - 2 : X[0].length, n = X.length, T = X.map((x, r) => [0, 1].map((k) => Y[r][k] - (plus ? x[cut + k] : 0))), F = X.map((x) => x.slice(0, cut)), d = cut;
-  const mu = Array.from({ length: d }, (_, i) => mean(F.map((x) => x[i]))), s = mu.map((m, i) => Math.max(Math.sqrt(mean(F.map((x) => (x[i] - m) ** 2))), floor[i] ?? 1e-4)), Z = F.map((x) => [1, ...x.map((v, i) => (v - mu[i]) / s[i])]);
-  const A = Array.from({ length: d + 1 }, (_, i) => Array.from({ length: d + 1 }, (_, j) => Z.reduce((a, z) => a + z[i] * z[j], 0) / n + (i === j && i ? lambda : 0)));
-  const B = Array.from({ length: d + 1 }, (_, i) => [0, 1].map((k) => Z.reduce((a, z, r) => a + z[i] * T[r][k], 0) / n)), W = solve(A, B); if (!W || !W.flat().every(Number.isFinite)) return null;
-  // Noisy pictures pull every guess towards the middle. Compare the average guess at each place with the place, and stretch back out.
-  const m = { v: 2, mean: mu, s, W, plus }, at = new Map(); X.forEach((x, i) => { const k = Y[i].join(), g = at.get(k) || at.set(k, { y: Y[i], p: [] }).get(k); g.p.push(predict(m, x)); });
-  const D = [...at.values()].map((g) => ({ y: g.y, p: [0, 1].map((k) => mean(g.p.map((p) => p[k]))) }));
-  m.out = [0, 1].map((k) => { const a = mean(D.map((g) => g.p[k])), b = mean(D.map((g) => g.y[k])), v = D.reduce((t, g) => t + (g.p[k] - a) ** 2, 0), c = D.reduce((t, g) => t + (g.p[k] - a) * (g.y[k] - b), 0); return [clamp(v > 1e-9 ? c / v : 1, 1, 2), a, b]; });
+const CAM = [0.5, -0.03]; // where the camera sits, in screens: top centre
+/** What each kind of number list holds. `d`: how many numbers say where you look or point. `head`: whether three more follow, for where your head is (2) and how far away (1), in screen widths.
+ *  `min`: the least each number is taken to shake, so that one which barely moved while learning can't swing the answer later. */
+export const KIND = { eyes: { d: 7, head: true, min: [0.004, 0.006, 0.004, 0.006, 0.02, 0.012, 0.012] }, hands: { d: 4, head: false, min: [0.006, 0.006, 0.05, 0.05] } };
+/** Learns how one person's looks (or pointing) land on the screen. runs: [{ at: [x, y], xs: [numbers, one list per picture] }], places 0-1 across and down.
+ *  Where the head is counts as plain geometry, so leaning over or sitting back is allowed for without being learned. A number that shakes a lot in this camera is trusted less. */
+export function learn(runs, kind) {
+  const { d, head, min } = KIND[kind], D0 = head ? mean(runs.flatMap((r) => r.xs.map((x) => x[d + 2]))) : 1, rows = [], jit = Array(d).fill(0); let nj = 0;
+  for (const { at, xs } of runs) {
+    for (let i = 1; i < xs.length; i++) { nj++; for (let k = 0; k < d; k++) jit[k] += (xs[i][k] - xs[i - 1][k]) ** 2 / 2; }
+    for (let i = 0; i < xs.length; i += 4) { const c = xs.slice(i, i + 4); if (i && c.length < 4) break; const x = c[0].map((_, k) => mean(c.map((q) => q[k]))); rows.push({ x, w: c.length, t: [0, 1].map((k) => (head ? ((at[k] - CAM[k] - x[d + k]) * D0) / x[d + 2] : at[k])) }); }
+  }
+  if (rows.length < 5 || !nj) return null; const all = rows.reduce((a, r) => a + r.w, 0), avg = (f) => rows.reduce((a, r) => a + r.w * f(r), 0) / all, mu = Array.from({ length: d }, (_, k) => avg((r) => r.x[k])), my = [0, 1].map((k) => avg((r) => r.t[k]));
+  const A = mu.map((_, i) => mu.map((_, j) => avg((r) => (r.x[i] - mu[i]) * (r.x[j] - mu[j])) + (i === j ? Math.max(Math.sqrt(jit[i] / nj), min[i]) ** 2 : 0))), W = solve(A, mu.map((_, i) => [0, 1].map((k) => avg((r) => (r.x[i] - mu[i]) * (r.t[k] - my[k]))))); if (!W || !W.flat().every(Number.isFinite)) return null;
+  // Shaky pictures pull every guess towards the middle. Compare the average guess at each place with the place, and stretch back out.
+  const m = { v: 3, kind, mu, my, W, D0 }, places = new Map(); for (const { at, xs } of runs) { const k = at.join(), g = places.get(k) || places.set(k, { y: at, p: [] }).get(k); for (const x of xs) g.p.push(where(m, x)); }
+  const P = [...places.values()].map((g) => ({ y: g.y, p: [0, 1].map((k) => mean(g.p.map((p) => p[k]))) })); m.out = [0, 1].map((k) => { const a = mean(P.map((g) => g.p[k])), b = mean(P.map((g) => g.y[k])), v = P.reduce((t, g) => t + (g.p[k] - a) ** 2, 0), c = P.reduce((t, g) => t + (g.p[k] - a) * (g.y[k] - b), 0); return [clamp(v > 1e-9 ? c / v : 1, 1, 1.6), a, b]; });
   // Which direction is steadier, across or down? Distances count for less in the shakier one.
-  const off = [0, 1].map((k) => Math.sqrt(mean(X.map((x, i) => (predict(m, x)[k] - Y[i][k]) ** 2))) || 1e-3); m.down = clamp(off[0] / off[1], 0.35, 1); return m;
+  const off = [0, 1].map((k) => Math.sqrt(mean(runs.flatMap(({ at, xs }) => xs.map((x) => (where(m, x)[k] - at[k]) ** 2)))) || 1e-3); m.down = clamp(off[0] / off[1], 0.35, 1); return m;
 }
-export function predict(m, x) { const d = m.mean.length, z = [1, ...m.mean.map((u, i) => (x[i] - u) / m.s[i])]; return [0, 1].map((k) => { const p = z.reduce((a, v, i) => a + v * m.W[i][k], 0) + (m.plus ? x[d + k] : 0), o = m.out?.[k]; return o ? o[2] + (p - o[1]) * o[0] : p; }); }
+/** The place on the screen one list of numbers stands for. */
+export function where(m, x) { const { d, head } = KIND[m.kind], far = head ? x[d + 2] / m.D0 : 1; return [0, 1].map((k) => { let a = m.my[k]; for (let i = 0; i < d; i++) a += (x[i] - m.mu[i]) * m.W[i][k]; const p = head ? CAM[k] + x[d + k] + a * far : a, o = m.out?.[k]; return o ? o[2] + (p - o[1]) * o[0] : p; }); }
+/** Small corrections while you use it: a look we know the target of moves everything a little. `gain`: how much of the difference to believe. The first ones after you sit down say the most. */
+export const TRUST = (n) => [0.5, 0.3, 0.2][Math.min(n, 2)];
+export const nudge = (bias, at, to, gain) => bias.map((v, k) => clamp(v + (to[k] - at[k]) * gain, -0.2, 0.2));
 /** How far a point is from a corner, in screen widths. Past the corner counts as in it. `down`: how much a step down counts next to a step across. */
 export const far = (z, [x, y], down = 0.6) => Math.hypot(Math.max(0, z[1] === 'l' ? x : 1 - x), Math.max(0, z[0] === 't' ? y : 1 - y) * down);
-/** Measured on simulated eyes: these keep long looks beside a corner from setting it off, without making the corner hard to hold. */
-export const HOW = { near: 0.25, min: 0.1, max: 0.18, stick: 0.04, usual: 0.24 };
+/** Measured on simulated eyes: these keep long looks beside a corner from setting it off, without making the corner hard to hold. `glow`: how far around it a corner already shows that you are getting close. */
+export const HOW = { near: 0.25, min: 0.11, max: 0.18, stick: 0.04, usual: 0.24, glow: 0.2, jump: 0.12 };
 /** The corner a point falls in. `held` is the one we are already in: it is a little stickier, to stop flicker at its edge. */
 export function zoneAt(p, reach = {}, held = '') { for (const z of Object.keys(CORNERS)) if (far(z, p, reach.down) < (reach[z] ?? HOW.usual) + (z === held ? HOW.stick : 0)) return z; return ''; }
+/** The corner a point is getting close to, and how close: 0 at the edge of its glow, 1 where it starts to fill. If your looks land a little short today, you see it glow and look a bit further. */
+export function nearing(p, reach = {}) { let best = ['', 0]; for (const z of Object.keys(CORNERS)) { const r = reach[z] ?? HOW.usual, c = r > 0 ? Math.min(1, 1 - (far(z, p, reach.down) - r) / HOW.glow) : 0; if (c > best[1]) best = [z, c]; } return best; }
+/** How long to wait between two pictures, in ms: short near a corner, longer elsewhere, so the computer's strength is left to Skydive. */
+export const pause = (r) => (r.zone || r.near?.[1] > 0 ? 70 : 130);
 /** How close to each corner this person's looks have to land: a little beyond where their own looks at it fall, and well short of their looks at everything else.
  *  A corner they can't tell from the things next to it is left out. looks: [{ zone, p }], zone '' = somewhere else. */
 export function reaches(looks, down) {
@@ -48,16 +63,18 @@ export const even = (l, n = 4) => l.map((_, i) => l.slice(Math.max(0, i - n + 1)
 /** Smooth, then wait: a corner fires once per visit, after you have held it for its full time. */
 export class Dwell {
   constructor({ hold = 2000, tau = 140, blink = 350, slip = 260 } = {}) { Object.assign(this, { hold, tau, blink, slip }); this.reset(); }
-  reset() { this.p = null; this.zone = ''; this.for = 0; this.fired = false; this.t = 0; this.out = 0; this.lost = 0; }
+  reset() { this.p = null; this.zone = ''; this.for = 0; this.fired = false; this.t = 0; this.out = 0; this.lost = 0; this.close = ''; this.came = []; }
   /** The corners now mean something else: whatever is being held must be let go and held again. */
   block() { this.for = 0; this.fired = true; }
-  step(point, t, reach) {
-    const dt = this.t ? Math.min(500, t - this.t) : 0; this.t = t; const so = (at) => ({ zone: this.zone, p: this.fired ? 0 : Math.min(1, this.for / this.hold), fire: '', ...(at ? { at } : {}) });
-    if (!point) { this.p = null; this.lost += dt; if (this.lost > this.blink) { this.zone = ''; this.for = 0; this.fired = false; } return so(); } // a blink is forgiven, looking away is not
+  step(point, t, reach = {}) {
+    const dt = this.t ? Math.min(500, t - this.t) : 0; this.t = t; const so = (at) => ({ zone: this.zone, p: this.fired ? 0 : Math.min(1, this.for / this.hold), fire: '', ...(at ? { at, near: this.near } : {}) });
+    if (!point) { this.p = null; this.lost += dt; if (this.lost > this.blink) { this.zone = this.close = ''; this.for = 0; this.fired = false; } return so(); } // a blink is forgiven, looking away is not
     this.lost = 0; const a = this.p ? 1 - Math.exp(-dt / this.tau) : 1; this.p = this.p ? this.p.map((v, i) => v + (point[i] - v) * a) : point;
+    this.near = nearing(this.p, reach); // how this look began, before you may have corrected it, tells where your looks land today. A jump means a new look: what you did near the corner before is not about the corner
+    if (this.near[0] !== this.close) { this.close = this.near[0]; this.came = []; } else if (this.came.length && Math.hypot(...[0, 1].map((k) => (this.p[k] - mean(this.came.map((q) => q[k]))) * (k ? reach.down ?? 0.6 : 1))) > HOW.jump) this.came = []; if (this.close && this.came.length < 14) this.came.push(point);
     const z = zoneAt(this.p, reach, this.zone); if (!z && this.zone && (this.out += dt) < this.slip) return so(this.p); if (z) this.out = 0; // a tiny slip is forgiven too
     if (z !== this.zone) { this.zone = z; this.for = 0; this.fired = false; } else this.for += dt;
-    const r = so(this.p); if (z && !this.fired && this.for >= this.hold) { this.fired = true; r.fire = z; } return r;
+    const r = so(this.p); if (z && !this.fired && this.for >= this.hold) { this.fired = true; r.fire = z; const l = this.came.slice(2); if (l.length > 3) r.began = [0, 1].map((k) => mean(l.map((q) => q[k]))); } return r;
   }
 }
 /** An outstretched index finger, as four numbers: where its tip is and which way it points. null for any other hand.
@@ -68,7 +85,3 @@ export function pointer(hand, world, aspect = 16 / 9) {
   if (straight(5) < 0.9 || straight(9) > 0.9 || straight(13) > 0.86 || straight(17) > 0.9 || straight(5) - straight(13) < 0.1) return null;
   const l = d(5, 8) || 1, f = [1 - hand[8].x, hand[8].y, -(w[8].x - w[5].x) / l, (w[8].y - w[5].y) / l]; return f.every(Number.isFinite) ? f : null;
 }
-/** Before you have set your finger up: move the fingertip towards a corner of what the camera sees. */
-export const roughly = (f) => [(f[0] - 0.16) / 0.68, (f[1] - 0.12) / 0.62];
-/** The least each number is taken to vary, in the order features() and pointer() give them. */
-export const FLOOR = { eyes: [0.012, 0.012, 0.012, 0.012, 0.04, 0.05, 0.05], hands: [0.02, 0.02, 0.08, 0.08] };
