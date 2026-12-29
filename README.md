@@ -58,7 +58,7 @@ Turn on **Use my eyes** or **Use my finger** in Settings. Set-up takes about hal
 
 ## Not proven yet
 
-- Skydive's reports, and spoken steps, with the real Skydive. Both work with a practice window built like it.
+- Skydive's reports, and spoken steps, with the real Skydive. So far they've been tested with a practice version of it.
 - Eyes and finger with a real person. They were tested with drawn pictures.
 - The Windows app next to the real Skydive.
 
